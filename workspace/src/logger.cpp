@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
         return(1);
     }
     /* Leer de la FIFO */
-    while (read(fd, &p, sizeof(puntuacion)) == sizeof(puntuacion)) 
+    while (read(fd, &p, sizeof(puntuacion)) == sizeof(puntuacion)) //lectura bloqueante
     {
  fprintf(stdout, "Jugador %d marca 1 punto, lleva un total de %d puntos \n", p.jugador, p.puntos);
  }
