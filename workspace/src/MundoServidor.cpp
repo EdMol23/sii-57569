@@ -23,8 +23,10 @@ CMundo::CMundo()
 CMundo::~CMundo()
 {
 	close(fd_FIFO);
-	close(fd_FIFO_cliente);
-	close(fd_FIFO_teclas);
+	for (int i = 0; i < conexiones.size(); i++) {
+        conexiones[i].Close();
+    }
+	servidor.Close();
 }
 
 void CMundo::InitGL()
@@ -163,7 +165,9 @@ void CMundo::OnTimer(int value)
 		jugador1.x1, jugador1.y1, jugador1.x2, jugador1.y2,
 		jugador2.x1, jugador2.y1, jugador2.x2, jugador2.y2,
 		puntos1, puntos2);
-	write(fd_FIFO_cliente, cad, sizeof(cad));
+	for (int i = 0; i < conexiones.size(); i++) {
+             conexiones[i].Send(cad, sizeof(cad));
+    }
 }
 
 void CMundo::OnKeyboardDown(unsigned char key, int x, int y)
@@ -183,16 +187,14 @@ void CMundo::OnKeyboardDown(unsigned char key, int x, int y)
 	}
 }
 
-void CMundo::RecibeComandosJugador()
+/*void CMundo::RecibeComandosJugador()
 {
-	if ((fd_FIFO_teclas = open("FIFO_teclas", O_RDONLY)) < 0) {
-		perror("No puede abrirse el FIFO de las teclas");
-	}
+      
 	while (1)
 	{
-		usleep(10);
+		
 		char buf[100];
-		int n = read(fd_FIFO_teclas, buf, sizeof(buf));
+		int n = conexion.Receive(buf, sizeof(buf));
 		if (n > 0) {
 			unsigned char key;
 			sscanf(buf, "%c", &key);
@@ -202,14 +204,14 @@ void CMundo::RecibeComandosJugador()
 			if (key == 'o' || key == 'O') jugador2.velocidad.y =  4;
 		}
 	}
-}
+}*/
 
-void* CMundo::hilo_comandos(void* d)
+/*void* CMundo::hilo_comandos(void* d)
 {
 	CMundo* p = (CMundo*) d;
 	p->RecibeComandosJugador();
 	return NULL;
-}
+}*/
 
 void CMundo::Init()
 {
@@ -246,16 +248,86 @@ void CMundo::Init()
 	if ((fd_FIFO = open("FIFO", O_WRONLY)) < 0) {
 		perror("No puede abrirse el FIFO");
 	}
+	
+	conexiones.reserve(10);
+	nombres.reserve(10);
 
-	// Crear y abrir FIFO hacia el cliente
-	unlink("FIFO_cliente");
-	if (mkfifo("FIFO_cliente", 0600) < 0) {
-		perror("No puede crearse el FIFO del cliente");
-	}
-	if ((fd_FIFO_cliente = open("FIFO_cliente", O_WRONLY)) < 0) {
-		perror("No puede abrirse el FIFO del cliente");
-	}
+	char ip[] = "127.0.0.1";
+        if (servidor.InitServer(ip, 5000) < 0) {
+            perror("Error al iniciar el servidor");
+        }
+        pthread_create(&th_conexiones, NULL, hilo_conexiones, this);
 
+        cout << "Esperando cliente..." << endl;
+        //conexion = servidor.Accept();
+
+// Recibir nombre del cliente e imprimirlo
+        
 	// Lanzar hilo secundario para leer teclas del cliente
-	pthread_create(&thid1, NULL, hilo_comandos, this);
+	
 }
+
+void* CMundo::hilo_conexiones(void* d)
+{
+    CMundo* p = (CMundo*) d;
+    p->GestionaConexiones();
+    return NULL;
+}
+void CMundo::GestionaConexiones()
+{
+    while (1)
+    {
+        Socket nuevo_cliente = servidor.Accept();
+
+        char nombre[100];
+        int n = nuevo_cliente.Receive(nombre, sizeof(nombre) - 1);
+        if (n > 0) {
+            nombre[n] = '\0';
+        }
+        cout << "Cliente conectado: " << nombre << endl;
+
+        conexiones.push_back(nuevo_cliente);
+        nombres.push_back(std::string(nombre));
+
+        int indice = conexiones.size() - 1;
+
+        InfoHilo* info = new InfoHilo;
+        info->mundo = this;
+        info->indice = indice;
+
+        pthread_t th_jugador;
+        pthread_create(&th_jugador, NULL, hilo_comandos, info);
+    }
+}
+
+void* CMundo::hilo_comandos(void* d)
+{
+    InfoHilo* info = (InfoHilo*) d;
+    CMundo* p = info->mundo;
+    int indice = info->indice;
+    delete info; // Liberar memoria tras copiar los valores
+
+    p->RecibeComandosJugador(indice);
+    return NULL;
+}
+
+void CMundo::RecibeComandosJugador(int indice)
+{
+    while (1)
+    {
+        char buf[100];
+        int n = conexiones[indice].Receive(buf, sizeof(buf));
+        if (n > 0) {
+            unsigned char key = buf[0];
+            if (indice == 0) { // Cliente 1 controla raqueta izquierda
+                if (key == 's' || key == 'S') jugador1.velocidad.y = -4;
+                if (key == 'w' || key == 'W') jugador1.velocidad.y =  4;
+            }
+            else if (indice == 1) { // Cliente 2 controla raqueta derecha
+                if (key == 'l' || key == 'L' || key == 's' || key == 'S') jugador2.velocidad.y = -4;
+                if (key == 'o' || key == 'O' || key == 'w' || key == 'W') jugador2.velocidad.y =  4;
+            }
+        }
+    }
+}
+

@@ -6,6 +6,7 @@
 #include "Esfera.h"
 #include "Raqueta.h"
 #include "DatosMemCompartida.h"
+#include"Socket.h"
 
 class CMundo  
 {
@@ -18,6 +19,7 @@ public:
 	void OnKeyboardDown(unsigned char key, int x, int y);
 	void OnTimer(int value);
 	void OnDraw();	
+	bool activar_bot;
 
 	Esfera esfera;
 	std::vector<Plano> paredes;
@@ -28,9 +30,11 @@ public:
 
 	int puntos1;
 	int puntos2;
-
-	int fd_FIFO_cliente; // Tu antiguo fd1
-	int fd_FIFO_teclas;  // Te faltaba este para enviar teclas al servidor
+        
+        Socket conexion;
+        
+	//int fd_FIFO_cliente;
+	//int fd_FIFO_teclas; 
 	int fd_mmap;
 	DatosMemCompartida *p_datos_bot;
 	char cad[200];

@@ -22,11 +22,10 @@ CMundo::CMundo()
 
 CMundo::~CMundo()
 {
-	close(fd_FIFO_cliente);
-	unlink("FIFO_cliente");
-	close(fd_FIFO_teclas);
-	unlink("FIFO_teclas");
-	munmap(p_datos_bot, sizeof(DatosMemCompartida));
+	conexion.Close();
+	if (activar_bot) {
+		munmap(p_datos_bot, sizeof(DatosMemCompartida));
+	}
 }
 
 void CMundo::InitGL()
@@ -110,7 +109,7 @@ void CMundo::OnDraw()
 void CMundo::OnTimer(int value)
 {
 	// 1. Leer el estado actual del juego desde el servidor
-	read(fd_FIFO_cliente, cad, sizeof(cad));
+	conexion.Receive(cad, sizeof(cad));
 	sscanf(cad, "%f %f %f %f %f %f %f %f %f %f %f %d %d", 
 		&esfera.radio,
 		&esfera.centro.x, &esfera.centro.y,
@@ -119,17 +118,18 @@ void CMundo::OnTimer(int value)
 		&puntos1, &puntos2);
 
 	// 2. Actualizar memoria compartida para el bot y ejecutar su acción
-	p_datos_bot->esfera = esfera;
-	p_datos_bot->raqueta1 = jugador1;
-	switch (p_datos_bot->accion) {
-		case 1:
-			CMundo::OnKeyboardDown('w', 0, 0);
-			break;
-		case -1:
-			CMundo::OnKeyboardDown('s', 0, 0);
-			break;
+	if (activar_bot) {
+		p_datos_bot->esfera = esfera;
+		p_datos_bot->raqueta1 = jugador1;
+		switch (p_datos_bot->accion) {
+			case 1:
+				CMundo::OnKeyboardDown('w', 0, 0);
+				break;
+			case -1:
+				CMundo::OnKeyboardDown('s', 0, 0);
+				break;
+		}
 	}
-
 	// 3. Comprobar fin de partida
 	if (puntos1 == 3 || puntos2 == 3)
 	{
@@ -154,7 +154,7 @@ void CMundo::OnKeyboardDown(unsigned char key, int x, int y)
 		case 'O': jugador2.velocidad.y =  4.0f; break;
 	}
 	// Enviar la tecla pulsada al servidor
-	write(fd_FIFO_teclas, &key, sizeof(unsigned char));
+	conexion.Send((char*)&key, sizeof(unsigned char));
 }
 
 void CMundo::Init()
@@ -188,28 +188,38 @@ void CMundo::Init()
 	jugador2.x1 = 6; jugador2.y1 = -1;
 	jugador2.x2 = 6; jugador2.y2 =  1;
 
-	// Abrir FIFO para recibir datos del servidor (lo crea el servidor)
-	if ((fd_FIFO_cliente = open("FIFO_cliente", O_RDONLY)) < 0) {
-		perror("No puede abrirse el FIFO del cliente");
+	// nombre al usuario
+	char nombre[100];
+	cout << "Introduce nombre del jugador: ";
+	cin >> nombre;
+
+	//Conectar con el servidor 
+	char ip[] = "127.0.0.1";
+	if (conexion.Connect(ip, 5000) < 0) {
+		perror("Error al conectar con el servidor");
 	}
 
-	// Crear y abrir FIFO para enviar teclas al servidor
-	if (mkfifo("FIFO_teclas", 0600) < 0) {
-		perror("No puede crearse el FIFO de las teclas");
-	}
-	if ((fd_FIFO_teclas = open("FIFO_teclas", O_WRONLY)) < 0) {
-		perror("No puede abrirse el FIFO de las teclas");
-	}
+	//Enviar nombre al servidor
+	conexion.Send(nombre, strlen(nombre) + 1); 
 
 	// Proyección de fichero en memoria para el bot
-	if ((fd_mmap = open("mmap_bot", O_RDWR | O_CREAT | O_TRUNC, 0600)) < 0) {
-		perror("No puede abrirse el fichero de proyección de memoria");
-	}
+	char resp;
+	cout << "¿Usar bot en este cliente? (s/n): ";
+	cin >> resp;
+	activar_bot = (resp == 's' || resp == 'S');
 
-	ftruncate(fd_mmap, sizeof(DatosMemCompartida));
+	if (activar_bot) {
+		// Proyección de fichero en memoria para el bot
+		if ((fd_mmap = open("mmap_bot", O_RDWR | O_CREAT | O_TRUNC, 0600)) < 0) {
+			perror("No puede abrirse el fichero de proyección de memoria");
+		}
 
-	if ((void *)(p_datos_bot = (DatosMemCompartida *)(mmap(NULL, sizeof(DatosMemCompartida), PROT_READ | PROT_WRITE, MAP_SHARED, fd_mmap, 0))) == (void *)MAP_FAILED) {
-		perror("Error en la proyección del archivo");
+		ftruncate(fd_mmap, sizeof(DatosMemCompartida));
+
+		if ((void *)(p_datos_bot = (DatosMemCompartida *)(mmap(NULL, sizeof(DatosMemCompartida), PROT_READ | PROT_WRITE, MAP_SHARED, fd_mmap, 0))) == (void *)MAP_FAILED) {
+			perror("Error en la proyección del archivo");
+			close(fd_mmap);
+		}
 		close(fd_mmap);
 	}
 	close(fd_mmap);
